@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Summary Module</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/3.0.3/jspdf.umd.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 900px; margin: 40px auto; padding: 20px; }
+    h1 { color: #00c853; }
+    textarea, input[type="file"] { width: 100%; margin: 10px 0; padding: 10px; }
+    button { padding: 12px 20px; margin: 5px; border: none; border-radius: 6px; cursor: pointer; }
+    .primary { background: #00c853; color: white; }
+    .secondary { background: #333; color: white; }
+    .result { background: #f8f9fa; padding: 25px; border-radius: 10px; margin-top: 20px; }
+    details { margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <h1>AI Summary Module</h1>
+  
+  <form id="form">
+    <textarea id="text" rows="8" placeholder="Paste your text here..."></textarea><br>
+    
+    <label>Or upload file (PDF / Image):</label><br>
+    <input type="file" id="file" accept="application/pdf,image/*"><br><br>
+    
+    <button type="submit" class="primary">Process with Gemini AI (Multi-Step)</button>
+  </form>
+
+  <div id="result" class="result" style="display:none;"></div>
+
+  <script>
+    const form = document.getElementById('form');
+    let currentResult = null;
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = document.getElementById('text').value.trim();
+      const fileInput = document.getElementById('file');
+      const resultDiv = document.getElementById('result');
+
+      const formData = new FormData();
+      if (text) formData.append('text', text);
+      if (fileInput.files[0]) formData.append('file', fileInput.files[0]);
+
+      resultDiv.style.display = 'block';
+      resultDiv.innerHTML = '<p style="color:#00c853;">Processing with Gemini (Step 1: Summary + Topics → Step 2: FAQ)...</p>';
+
+      try {
+        const res = await fetch('http://127.0.0.1:8000/ai-summary', { method: 'POST', body: formData });
+        const data = await res.json();
+
+        if (data.status === 'success') {
+          currentResult = data;
+          renderResult(data, resultDiv);
+        }
+      } catch (err) {
+        resultDiv.innerHTML = `<p style="color:red;">Connection error. Make sure backend is running.</p>`;
+      }
+    });
+
+    function renderResult(data, div) {
+      let html = `
+        <h2>📝 Summary</h2>
+        <p>${data.summary}</p>
+        <h2>🏷️ Conceptual Topics</h2>
+        <ul>${data.topics.map(t => `<li>${t}</li>`).join('')}</ul>
+        <h2>❓ FAQ (Insightful)</h2>
+      `;
+
+      data.faqs.forEach((f, i) => {
+        html += `
+          <details>
+            <summary><strong>Q${i+1}: ${f.question}</strong></summary>
+            <p>${f.answer}</p>
+          </details>`;
+      });
+
+      html += `
+        <div style="margin-top:20px;">
+          <button class="secondary" onclick="regenerateFAQ()">🔄 Regenerate FAQ</button>
+          <button class="secondary" onclick="downloadJSON()">📥 Download JSON</button>
+          <button class="secondary" onclick="downloadPDF()">📄 Download PDF</button>
+        </div>
+      `;
+
+      div.innerHTML = html;
+    }
+
+    window.regenerateFAQ = async () => {
+      if (!currentResult) return;
+      const resultDiv = document.getElementById('result');
+      resultDiv.innerHTML += '<p style="color:#00c853;">Regenerating FAQ...</p>';
+
+      try {
+        const res = await fetch('http://127.0.0.1:8000/regenerate-faq', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ summary: currentResult.summary, topics: currentResult.topics })
+        });
+        const data = await res.json();
+
+        if (data.status === 'success') {
+          currentResult.faqs = data.faqs;
+          renderResult(currentResult, resultDiv);
+        }
+      } catch (err) {
+        alert('Regenerate failed');
+      }
+    };
+
+    window.downloadJSON = () => {
+      if (!currentResult) return;
+      const blob = new Blob([JSON.stringify(currentResult, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ai-summary-${Date.now()}.json`;
+      a.click();
+    };
+
+    window.downloadPDF = () => {
+      if (!currentResult) return;
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      
+      doc.setFontSize(18);
+      doc.text("AI Summary Report", 20, 20);
+      
+      doc.setFontSize(12);
+      doc.text("Summary:", 20, 40);
+      doc.text(currentResult.summary, 20, 50, { maxWidth: 170 });
+      
+      let y = 90;
+      doc.text("Topics:", 20, y);
+      y += 10;
+      currentResult.topics.forEach(t => {
+        doc.text(`• ${t}`, 20, y);
+        y += 7;
+      });
+
+      y += 10;
+      doc.text("FAQ:", 20, y);
+      y += 10;
+      currentResult.faqs.forEach(f => {
+        if (y > 270) { doc.addPage(); y = 20; }
+        doc.text(`Q: ${f.question}`, 20, y);
+        y += 10;
+        doc.text(`A: ${f.answer}`, 20, y, { maxWidth: 170 });
+        y += 20;
+      });
+
+      doc.save(`ai-summary-${Date.now()}.pdf`);
+    };
+  </script>
+</body>
+</html>
